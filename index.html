@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Módulo de Control Ambiental (HVAC)</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+    :root {
+        --tg-bg: var(--tg-theme-bg-color, #0f172a);
+        --tg-text: var(--tg-theme-text-color, #f1f5f9);
+        --tg-btn: var(--tg-theme-button-color, #3b82f6);
+        --tg-card: var(--tg-theme-secondary-bg-color, #1e293b);
+        --border-color: #334155;
+        
+        --c-large: #ef4444; /* Rojo: Impacto */
+        --c-mpps: #f59e0b;  /* Amarillo: Intercepción */
+        --c-small: #3b82f6; /* Azul: Browniano */
+    }
+
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background-color: var(--tg-bg); color: var(--tg-text); margin: 0; padding: 15px; box-sizing: border-box; }
+    h1, h2 { text-align: center; color: var(--tg-btn); }
+    p { line-height: 1.5; font-size: 0.95em; color: #cbd5e1; }
+    
+    /* Sistema de Vistas */
+    .view { display: none; animation: fadeIn 0.3s; }
+    .view.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+
+    /* Botones del Hub */
+    .menu-grid { display: flex; flex-direction: column; gap: 15px; margin-top: 30px; }
+    .hub-btn { background: var(--tg-card); border: 1px solid var(--border-color); color: var(--tg-text); padding: 20px; border-radius: 12px; font-size: 1.1em; cursor: pointer; transition: 0.2s; display: flex; align-items: center; gap: 15px; text-align: left; }
+    .hub-btn:hover { border-color: var(--tg-btn); background: rgba(59, 130, 246, 0.1); }
+    .hub-icon { font-size: 1.8em; }
+
+    /* Botón Volver */
+    .back-btn { background: transparent; border: 1px solid var(--border-color); color: var(--tg-text); padding: 8px 15px; border-radius: 8px; cursor: pointer; margin-bottom: 15px; display: inline-flex; align-items: center; gap: 5px; font-size: 0.9em; }
+
+    /* Estilos de la Tabla */
+    .table-container { width: 100%; overflow-x: auto; border-radius: 8px; border: 1px solid var(--border-color); background: var(--tg-card); }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85em; }
+    th, td { padding: 12px 10px; border-bottom: 1px solid var(--border-color); }
+    th { background: rgba(59, 130, 246, 0.1); color: var(--tg-btn); font-weight: bold; }
+    tr:last-child td { border-bottom: none; }
+    .highlight { color: #f59e0b; font-weight: bold; }
+
+    /* Estilos del Canvas */
+    .canvas-wrapper { width: 100%; border-radius: 8px; overflow: hidden; border: 1px solid var(--border-color); background: #0b101e; margin-bottom: 15px; box-sizing: border-box; }
+    canvas { display: block; width: 100%; height: 280px; }
+
+    /* Controles de Filtro HEPA */
+    .controls-wrapper { background: var(--tg-card); border: 1px solid var(--border-color); border-radius: 10px; padding: 10px; margin-bottom: 15px; }
+    .controls-label { font-size: 0.85em; color: #94a3b8; text-align: center; margin-bottom: 8px; }
+    .filter-options { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .filter-btn { background: rgba(0,0,0,0.2); border: 1px solid #444; color: #94a3b8; padding: 6px 12px; border-radius: 6px; font-size: 0.8em; cursor: pointer; transition: 0.2s; display: flex; align-items: center; gap: 6px; }
+    
+    .filter-btn.active.large { border-color: var(--c-large); color: white; background: rgba(239, 68, 68, 0.15); }
+    .filter-btn.active.mpps { border-color: var(--c-mpps); color: white; background: rgba(245, 158, 11, 0.15); }
+    .filter-btn.active.small { border-color: var(--c-small); color: white; background: rgba(59, 130, 246, 0.15); }
+    .filter-btn.active.all { border-color: var(--tg-btn); color: white; background: rgba(59, 130, 246, 0.1); }
+    .dot-ui { width: 8px; height: 8px; border-radius: 50%; }
+
+    /* Caja de Información Dinámica */
+    .info-box { background: var(--tg-card); border-left: 4px solid var(--tg-btn); padding: 15px; border-radius: 4px; font-size: 0.9em; line-height: 1.5; }
+    .leg-item { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 15px; transition: opacity 0.2s; }
+    .leg-item:last-child { margin-bottom: 0; }
+    .leg-item.dimmed { opacity: 0.3; }
+    .dot-legend { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; margin-top: 4px; }
+    .leg-item strong { color: #fff; }
+</style>
+</head>
+<body>
+
+<div id="hub-view" class="view active">
+    <h1>Módulo de Control Ambiental (HVAC)</h1>
+    <p style="text-align:center;">Seleccione un submódulo para consulta técnica.</p>
+    
+    <div class="menu-grid">
+        <button class="hub-btn" onclick="switchView('table-view')">
+            <span class="hub-icon">📊</span>
+            <div>
+                <strong>Clasificación de Áreas</strong>
+                <div style="font-size: 0.8em; color: #94a3b8; margin-top: 5px;">NOM-059 / ISO 14644-1 (Límites de Partículas)</div>
+            </div>
+        </button>
+        
+        <button class="hub-btn" onclick="switchView('animation-view')">
+            <span class="hub-icon">🌪️</span>
+            <div>
+                <strong>Dinámica de Filtración HEPA</strong>
+                <div style="font-size: 0.8em; color: #94a3b8; margin-top: 5px;">Mecanismos de retención física de partículas</div>
+            </div>
+        </button>
+    </div>
+</div>
+
+<div id="table-view" class="view">
+    <button class="back-btn" onclick="switchView('hub-view')">← Volver al Hub</button>
+    <h2>Límites de Partículas por m³</h2>
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr>
+                    <th>Grado BPF</th>
+                    <th>ISO</th>
+                    <th>Estado</th>
+                    <th>≥ 0.5 µm</th>
+                    <th>≥ 5.0 µm</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Grado A</strong></td>
+                    <td>ISO 5</td>
+                    <td>Reposo / Op.</td>
+                    <td class="highlight">3,520</td>
+                    <td>20</td>
+                </tr>
+                <tr>
+                    <td rowspan="2"><strong>Grado B</strong></td>
+                    <td>ISO 5</td>
+                    <td>Reposo</td>
+                    <td>3,520</td>
+                    <td>29</td>
+                </tr>
+                <tr>
+                    <td>ISO 7</td>
+                    <td>Operación</td>
+                    <td>352,000</td>
+                    <td>2,900</td>
+                </tr>
+                <tr>
+                    <td rowspan="2"><strong>Grado C</strong></td>
+                    <td>ISO 7</td>
+                    <td>Reposo</td>
+                    <td>352,000</td>
+                    <td>2,900</td>
+                </tr>
+                <tr>
+                    <td>ISO 8</td>
+                    <td>Operación</td>
+                    <td>3,520,000</td>
+                    <td>29,000</td>
+                </tr>
+                <tr>
+                    <td rowspan="2"><strong>Grado D</strong></td>
+                    <td>ISO 8</td>
+                    <td>Reposo</td>
+                    <td>3,520,000</td>
+                    <td>29,000</td>
+                </tr>
+                <tr>
+                    <td>N/A</td>
+                    <td>Operación</td>
+                    <td>No Def.</td>
+                    <td>No Def.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <p style="font-size:0.8em; margin-top:10px; color:#94a3b8;">*Nota: La lectura se realiza muestreando 1 metro cúbico exacto de aire ambiental.</p>
+</div>
+
+<div id="animation-view" class="view">
+    <button class="back-btn" onclick="switchView('hub-view')">← Volver al Hub</button>
+    <h2 style="font-size: 1.2em;">Dinámica de Filtración HEPA Terminal</h2>
+    
+    <div class="canvas-wrapper">
+        <canvas id="hepaCanvas"></canvas>
+    </div>
+
+    <div class="controls-wrapper">
+        <div class="controls-label">Criterio Técnico de Visualización</div>
+        <div class="filter-options">
+            <button class="filter-btn active all" id="btn-all" onclick="setFilterMode('all')">👁️ Todas</button>
+            <button class="filter-btn large" id="btn-large" onclick="setFilterMode('large')">
+                <div class="dot-ui" style="background: var(--c-large);"></div> Impacto (5.0µm)
+            </button>
+            <button class="filter-btn mpps" id="btn-mpps" onclick="setFilterMode('mpps')">
+                <div class="dot-ui" style="background: var(--c-mpps);"></div> Intercepción (0.3µm)
+            </button>
+            <button class="filter-btn small" id="btn-small" onclick="setFilterMode('small')">
+                <div class="dot-ui" style="background: var(--c-small);"></div> Browniano (0.1µm)
+            </button>
+        </div>
+    </div>
+
+    <div class="info-box" id="info-box">
+        <div class="leg-item" id="leg-large">
+            <div class="dot-legend" style="background: var(--c-large);"></div>
+            <div><strong>Partículas Grandes (Impacto Inercial):</strong><br>Son pesadas. No desvían su camino, viajan en línea recta con gran inercia, no pueden esquivar y se estrellan de frente contra la fibra filtrante. Eficiencia mecánica: 100%.</div>
+        </div>
+        <div class="leg-item" id="leg-mpps">
+            <div class="dot-legend" style="background: var(--c-mpps);"></div>
+            <div><strong>Partículas Medias (Intercepción - MPPS):</strong><br>Siguen el flujo suave de aire y esquivan las fibras principales, pero rozan los bordes y quedan adheridas. Este tamaño (0.3µm) es el 'talón de Aquiles' donde se certifica la eficiencia (ej. 99.97%).</div>
+        </div>
+        <div class="leg-item" id="leg-small">
+            <div class="dot-legend" style="background: var(--c-small);"></div>
+            <div><strong>Partículas Ultra-finas (Movimiento Browniano):</strong><br>Son tan diminutas que rebotan violentamente contra las moléculas del gas (zig-zag). Su camino es tan caótico que es imposible que no choquen contra el laberinto de fibras. Eficiencia científica: 99.99%.</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Inicializar Telegram Mini App
+    if (window.Telegram && window.Telegram.WebApp) {
+        window.Telegram.WebApp.ready();
+        window.Telegram.WebApp.expand();
+    }
+
+    // --- NAVEGACIÓN DEL HUB ---
+    function switchView(viewId) {
+        document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+        document.getElementById(viewId).classList.add('active');
+        
+        if(viewId === 'animation-view') {
+            resizeCanvas(); // Ajustar el canvas solo cuando se hace visible
+        }
+    }
+
+    // --- MOTOR DE FÍSICA Y ANIMACIÓN HEPA ---
+    const canvas = document.getElementById('hepaCanvas');
+    const ctx = canvas.getContext('2d');
+    let particles = [];
+    let fibers = [];
+    let currentFilterMode = 'all';
+    let isAnimating = false; // Control para no duplicar el loop
+
+    function resizeCanvas() {
+        const wrapper = canvas.parentElement;
+        canvas.width = wrapper.clientWidth;
+        canvas.height = 280;
+        initFibers();
+        initParticles();
+        if (!isAnimating) {
+            isAnimating = true;
+            animate();
+        }
+    }
+    window.addEventListener('resize', () => {
+        if(document.getElementById('animation-view').classList.contains('active')) {
+            resizeCanvas();
+        }
+    });
+
+    function initFibers() {
+        fibers = [];
+        const startX = canvas.width * 0.2;
+        const endX = canvas.width * 0.8;
+        for (let i = 0; i < 40; i++) {
+            fibers.push({
+                x: startX + Math.random() * (endX - startX),
+                y: Math.random() * canvas.height,
+                r: 7 + Math.random() * 8
+            });
+        }
+    }
+
+    function spawnParticle(typeRequest = null) {
+        const types = ['large', 'mpps', 'small'];
+        const type = typeRequest || types[Math.floor(Math.random() * types.length)];
+        let r, color, speedX, noise;
+        
+        if (type === 'large') {
+            r = 4.5; color = '#ef4444'; speedX = 3; noise = 0.1;
+        } else if (type === 'mpps') {
+            r = 3; color = '#f59e0b'; speedX = 1.5; noise = 0.5;
+        } else {
+            r = 1.5; color = '#3b82f6'; speedX = 1; noise = 3.5;
+        }
+
+        return {
+            x: -10,
+            y: 10 + Math.random() * (canvas.height - 20),
+            r: r, color: color, type: type, vx: speedX, vy: 0,
+            stopped: false, brownianNoise: noise, baseY: 0
+        };
+    }
+
+    function initParticles() {
+        particles = [];
+        const poolSize = 75;
+        for (let i = 0; i < poolSize; i++) {
+            let p = spawnParticle();
+            p.x = Math.random() * canvas.width;
+            p.baseY = p.y;
+            if (currentFilterMode !== 'all' && p.type !== currentFilterMode) continue;
+            particles.push(p);
+        }
+    }
+
+    function setFilterMode(mode) {
+        currentFilterMode = mode;
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById(`btn-${mode}`).classList.add('active');
+        
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        initParticles();
+
+        const legIds = ['large', 'mpps', 'small'];
+        legIds.forEach(id => {
+            const item = document.getElementById(`leg-${id}`);
+            if (mode === 'all' || mode === id) {
+                item.classList.remove('dimmed');
+            } else {
+                item.classList.add('dimmed');
+            }
+        });
+    }
+
+    function updatePhysics() {
+        for (let i = 0; i < particles.length; i++) {
+            let p = particles[i];
+            
+            if (p.stopped) {
+                if (Math.random() < 0.005) { 
+                    particles[i] = spawnParticle(currentFilterMode === 'all' ? null : currentFilterMode); 
+                }
+                continue; 
+            }
+
+            if (p.type === 'large') {
+                p.x += p.vx;
+            } else if (p.type === 'mpps') {
+                p.x += p.vx;
+                p.vy = Math.sin(p.x / 40) * 0.9;
+                p.y += p.vy;
+            } else if (p.type === 'small') {
+                p.x += p.vx + (Math.random() - 0.5) * p.brownianNoise;
+                p.y += (Math.random() - 0.5) * p.brownianNoise;
+            }
+
+            if (p.y < 0) p.y = 5;
+            if (p.y > canvas.height) p.y = canvas.height - 5;
+
+            for (let f of fibers) {
+                let dx = p.x - f.x;
+                let dy = p.y - f.y;
+                let distance = Math.sqrt(dx * dx + dy * dy);
+                if (distance < f.r + p.r) {
+                    p.stopped = true;
+                    break;
+                }
+            }
+
+            if (p.x > canvas.width + 10) {
+                particles[i] = spawnParticle(currentFilterMode === 'all' ? null : currentFilterMode); 
+            }
+        }
+    }
+
+    function drawScene() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for(let y=30; y<canvas.height; y+=30) {
+            ctx.moveTo(0, y);
+            ctx.lineTo(canvas.width, y);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(100, 116, 139, 0.6)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.8)";
+        ctx.lineWidth = 1.5;
+        for (let f of fibers) {
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        }
+
+        for (let p of particles) {
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+
+    function animate() {
+        if (!document.getElementById('animation-view').classList.contains('active')) {
+            isAnimating = false;
+            return; // Pausar animación si no estamos en la vista
+        }
+        updatePhysics();
+        drawScene();
+        requestAnimationFrame(animate);
+    }
+</script>
+</body>
+</html>
